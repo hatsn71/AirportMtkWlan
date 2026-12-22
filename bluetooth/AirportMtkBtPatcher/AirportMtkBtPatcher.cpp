@@ -39,7 +39,17 @@ static void btPatchLogSetService(IOService *svc)
 {
     if (!g_btPatchLogLock)
         g_btPatchLogLock = IOLockAlloc();
+    if (!g_btPatchLogLock || !svc)
+        return;
+    // Hold a reference: after S3 the controller re-enumerates and the old device
+    // is freed, so an unretained pointer panicked in setProperty (CR2 0x268).
+    svc->retain();
+    IOLockLock(g_btPatchLogLock);
+    IOService *old = g_btPatchLogSvc;
     g_btPatchLogSvc = svc;
+    IOLockUnlock(g_btPatchLogLock);
+    if (old)
+        old->release();
 }
 
 static void btPatchLog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
