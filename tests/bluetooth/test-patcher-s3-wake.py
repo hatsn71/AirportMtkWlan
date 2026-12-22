@@ -96,6 +96,15 @@ def main() -> None:
     # Re-applying to an already-patched page must be a no-op.
     assert not apply_with_mask(page, dongle_find, dongle_fmask, dongle_repl, dongle_rmask)
 
+    # 1b. Patch 3e: both early "no USB device" exits of Found_USB_Dongle must land on the 3b block.
+    none_find = extract_byte_array(text, "kNoUsbDeviceFind")
+    none_repl = extract_byte_array(text, "kNoUsbDeviceRepl")
+    none_mask = b"\xFF" * len(none_find)
+    page[0x9B1 : 0x9B1 + len(none_find)] = none_find
+    assert apply_with_mask(page, none_find, none_mask, none_repl, none_mask)
+    for jcc in (0x9B6, 0x9C0):
+        assert jcc + 6 + int.from_bytes(page[jcc + 2 : jcc + 6], "little") == 0xE1A
+
     # 2. Synthetic page test for Patch 3c (FindTransportType USB SRS default).
     orig_tr = bytes([
         0xC7, 0x45, 0xB0, 0x00, 0x00, 0x00, 0x00,
@@ -177,9 +186,11 @@ def main() -> None:
                         else:
                             assert (after_slice[i] & rmask[i]) == (repl[i] & rmask[i])
                     assert not apply_with_mask(page_copy, find, fmask, repl, rmask)
-                return bool(patched_hits)
+                return off
 
-            check_live_patch("Found_USB_Dongle", dongle_find, dongle_fmask, dongle_repl, dongle_rmask)
+            dongle_off = check_live_patch("Found_USB_Dongle", dongle_find, dongle_fmask, dongle_repl, dongle_rmask)
+            none_off = check_live_patch("Found_USB_Dongle empty list", none_find, none_mask, none_repl, none_mask)
+            assert dongle_off - none_off == 0xE1A - 0x9B1 and dongle_off >> 12 == none_off >> 12
             check_live_patch("FindTransportType", tr_find, tr_fmask, tr_repl, tr_rmask)
             check_live_patch("BTDeviceDestroy", act_find, act_fmask, act_repl, act_rmask)
             live_checked = True

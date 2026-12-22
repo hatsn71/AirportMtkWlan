@@ -438,6 +438,32 @@ static void patchedCsValidatePage(vnode_t vp, memory_object_t pager, memory_obje
                     kUsbDongleTailRepl, sizeof(kUsbDongleTailRepl),
                     kUsbDongleTailReplMask, sizeof(kUsbDongleTailReplMask))) {
                 SYSLOG(DRV_NAME, "[CS] Patched bluetoothd Found_USB_Dongle external fallback");
+
+                // 3e. Found_USB_Dongle leaves before the 3b block when no USB device exists at all,
+                //     which is the normal state just after an S3 wake with few USB devices:
+                //     45 31 f6              xorl %r14d, %r14d
+                //     85 c0                 testl %eax, %eax      ; IOServiceGetMatchingServices
+                //     0f 85 a9 04 00 00     jne  return FALSE     -> 3b block (-0x4b)
+                //     83 7d c0 00           cmpl $0x0, -0x40(%rbp) ; empty iterator
+                //     0f 84 9f 04 00 00     je   return FALSE     -> 3b block (-0x4b)
+                //     Exact displacements on purpose: another function layout must not match.
+                static constexpr uint8_t kNoUsbDeviceFind[] = {
+                    0x45, 0x31, 0xf6, 0x85, 0xc0,
+                    0x0f, 0x85, 0xa9, 0x04, 0x00, 0x00,
+                    0x83, 0x7d, 0xc0, 0x00,
+                    0x0f, 0x84, 0x9f, 0x04, 0x00, 0x00
+                };
+                static constexpr uint8_t kNoUsbDeviceRepl[] = {
+                    0x45, 0x31, 0xf6, 0x85, 0xc0,
+                    0x0f, 0x85, 0x5e, 0x04, 0x00, 0x00,
+                    0x83, 0x7d, 0xc0, 0x00,
+                    0x0f, 0x84, 0x54, 0x04, 0x00, 0x00
+                };
+                if (KernelPatcher::findAndReplace(page, PAGE_SIZE,
+                        kNoUsbDeviceFind, sizeof(kNoUsbDeviceFind),
+                        kNoUsbDeviceRepl, sizeof(kNoUsbDeviceRepl))) {
+                    SYSLOG(DRV_NAME, "[CS] Patched bluetoothd Found_USB_Dongle empty USB list");
+                }
             }
 
             // 3c. FindTransportType external USB SRS default + NVRAM gate bypass:
