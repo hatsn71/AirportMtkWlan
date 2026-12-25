@@ -297,6 +297,59 @@ static void patchedCsValidatePage(vnode_t vp, memory_object_t pager, memory_obje
                         kScanCallZeroRepl, sizeof(kScanCallZeroRepl), kScanCallZeroMask, sizeof(kScanCallZeroMask))) {
                     SYSLOG(DRV_NAME, "[CS] Patched bluetoothd DisableEnhancedConnectionsV2");
                 }
+
+                // Outgoing LE connections (Instant Hotspot, ...): bluetoothd puts the iPhone's
+                // identity address in the filter accept list, but the iPhone advertises with a
+                // resolvable private address. Only Broadcom/Apple chips get the keys (IRKs), by a
+                // vendor command; a third-party dongle gets none, so it never connects.
+                // The function that adds a key to bluetoothd's own cache now ends in the code
+                // below, which also queues LE Add Device To Resolving List (0x2027) with an
+                // expected Command Complete per key. (The raw HCI sender waits for one command
+                // only: with three keys bluetoothd timed out and restarted every 46 s.)
+                // The code takes the place of the vendor "add IRK" function, which still
+                // returns 2 (not supported) as it does for this chip.
+                // newHostDeviceRequest() then turns address resolution on.
+                // shortcut: 26.7.3 (25G342) only, find the two places again after a macOS update.
+                static constexpr uint8_t kAddIrkTailFind[] = {
+                    0x4c, 0x89, 0x25, 0x21, 0x07, 0x91, 0x00, 0x66, 0x44, 0x89, 0x2d, 0x21,
+                    0x07, 0x91, 0x00, 0x31, 0xc0, 0x48, 0x83, 0xc4, 0x08, 0x5b, 0x41, 0x5c };
+                static constexpr uint8_t kAddIrkTailRepl[] = {
+                    0x4c, 0x89, 0x25, 0x21, 0x07, 0x91, 0x00, 0x66, 0x44, 0x89, 0x2d, 0x21,
+                    0x07, 0x91, 0x00, 0xe9, 0xa8, 0x65, 0x11, 0x00, 0x90, 0x5b, 0x41, 0x5c };
+                static constexpr uint8_t kVendorAddIrkFind[] = {
+                    0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x40, 0x4c, 0x8b, 0x05, 0x7b,
+                    0x61, 0x76, 0x00, 0x48, 0x8d, 0x45, 0xc8, 0x4c, 0x89, 0x00, 0x41, 0xb8,
+                    0x00, 0x00, 0x00, 0xc0, 0x4c, 0x89, 0x40, 0x08, 0x4c, 0x8d, 0x05, 0x32,
+                    0x00, 0x00, 0x00, 0x4c, 0x89, 0x40, 0x10, 0x4c, 0x8d, 0x05, 0xe0, 0x88,
+                    0x77, 0x00, 0x4c, 0x89, 0x40, 0x18, 0x48, 0x89, 0x70, 0x20, 0x48, 0x89,
+                    0x50, 0x28, 0x88, 0x48, 0x30, 0xbe, 0xf1, 0x00, 0x00, 0x00, 0x89, 0xca,
+                    0x48, 0x89, 0xc1, 0x45, 0x31, 0xc0, 0xe8, 0x39, 0xad, 0x03, 0x00, 0x48,
+                    0x83, 0xc4, 0x40, 0x5d, 0xc3, 0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41,
+                    0x56, 0x53, 0x48, 0x83, 0xec, 0x18, 0x49, 0x89, 0xff, 0x48, 0x8b, 0x05,
+                    0x92, 0x61, 0x76, 0x00, 0x48, 0x8b, 0x00, 0x48, 0x89, 0x45, 0xe0, 0x48,
+                    0x8b, 0x5f, 0x20, 0x48, 0x89, 0xd8, 0x48, 0xc1, 0xe8, 0x30, 0x84, 0xc0,
+                    0x74, 0x38, 0x0f, 0xb6, 0xc0, 0x83, 0xf8, 0x01, 0x75, 0x15, 0x48, 0x89,
+                    0xd8, 0x48, 0xf7, 0xd0, 0x48, 0xb9 };
+                static constexpr uint8_t kVendorAddIrkRepl[] = {
+                    0xb8, 0x02, 0x00, 0x00, 0x00, 0xc3, 0x49, 0x8b, 0x07, 0x49, 0x0b, 0x47,
+                    0x08, 0x74, 0x7f, 0xbf, 0x2e, 0x00, 0x00, 0x00, 0xbe, 0x98, 0xd0, 0x5b,
+                    0xc0, 0xe8, 0x41, 0x4e, 0xdb, 0xff, 0x48, 0x85, 0xc0, 0x74, 0x6b, 0xc7,
+                    0x00, 0x01, 0x27, 0x20, 0x27, 0x41, 0x8a, 0x0e, 0x88, 0x48, 0x04, 0x41,
+                    0x8b, 0x4e, 0x03, 0x0f, 0xc9, 0x89, 0x48, 0x05, 0x66, 0x41, 0x8b, 0x4e,
+                    0x01, 0x66, 0xc1, 0xc1, 0x08, 0x66, 0x89, 0x48, 0x09, 0x41, 0x0f, 0x10,
+                    0x07, 0x0f, 0x11, 0x40, 0x0b, 0x0f, 0x57, 0xc0, 0x0f, 0x11, 0x40, 0x1b,
+                    0x48, 0x83, 0xec, 0x20, 0x0f, 0x11, 0x04, 0x24, 0x0f, 0x11, 0x44, 0x24,
+                    0x10, 0xc7, 0x44, 0x24, 0x04, 0x27, 0x20, 0x13, 0x01, 0xc6, 0x44, 0x24,
+                    0x08, 0x0e, 0x48, 0x8d, 0x0d, 0x99, 0x08, 0xe3, 0xff, 0x48, 0x89, 0x4c,
+                    0x24, 0x10, 0x48, 0x89, 0xc7, 0xbe, 0x2b, 0x00, 0x00, 0x00, 0x48, 0x89,
+                    0xe2, 0xe8, 0x22, 0x11, 0xe4, 0xff, 0x48, 0x83, 0xc4, 0x20, 0x31, 0xc0,
+                    0x59, 0xe9, 0xc9, 0x99, 0xee, 0xff };
+                if (KernelPatcher::findAndReplace(page, PAGE_SIZE, kVendorAddIrkFind, sizeof(kVendorAddIrkFind),
+                        kVendorAddIrkRepl, sizeof(kVendorAddIrkRepl)))
+                    SYSLOG(DRV_NAME, "[CS] Patched bluetoothd ResolvingListSender");
+                if (KernelPatcher::findAndReplace(page, PAGE_SIZE, kAddIrkTailFind, sizeof(kAddIrkTailFind),
+                        kAddIrkTailRepl, sizeof(kAddIrkTailRepl)))
+                    SYSLOG(DRV_NAME, "[CS] Patched bluetoothd ResolvingListHook");
             } else {
                 // BTLEAdvFixup (Sequoia 15.8.3 / 24H241): bluetoothd's chip-family check
                 // rejects third-party controllers (MT7921), so LE_InitMultipleAdvertising
@@ -767,6 +820,8 @@ const uint8_t randomAddressHci[9] = {0x05, 0x20, 0x06, 0x94, 0x50, 0x64, 0xD0, 0
 #define HCI_OP_LE_SET_EXT_SCAN_PARAMS   0x2041
 #define HCI_OP_LE_SET_EXT_SCAN_ENABLE   0x2042
 #define HCI_OP_LE_CREATE_CONN           0x200D
+#define HCI_OP_LE_CREATE_CONN_CANCEL    0x200E
+#define HCI_OP_LE_ADD_TO_RESOLVING_LIST 0x2027
 #define HCI_OP_LE_EXT_CREATE_CONN       0x2043
 #define HCI_OP_LE_SET_PHY               0x2032
 #define HCI_OP_LE_SET_DATA_LEN          0x2022
@@ -787,6 +842,46 @@ struct MtkAdvHandleState {
 
 static MtkAdvHandleState gAdvHandles[8] = {};
 static uint32_t gExtAdvLogCount = 0;
+
+// The controller takes LE Set Address Resolution Enable only while it does not
+// scan, advertise or connect, so wait for such a moment after the first key.
+// shortcut: a key added later (new pairing) can be refused, it works after the
+// next bluetoothd start (every wake); pause scan and advertising if that matters.
+struct MtkAddrResolution {
+    bool haveKeys, enabled, scanning, connecting;
+    uint8_t advertising;    // one bit per handle
+
+    bool due(uint16_t opcode) const {
+        return haveKeys && !enabled && !scanning && !connecting && !advertising &&
+               opcode != HCI_OP_RESET && opcode != HCI_OP_LE_ADD_TO_RESOLVING_LIST;
+    }
+
+    // cmd: the whole command (opcode, length, parameters), len bytes of it
+    void track(uint16_t opcode, const uint8_t *cmd, uint32_t len) {
+        const uint8_t *arg = cmd + 3;
+        if (opcode == HCI_OP_RESET)
+            *this = {};
+        else if (opcode == HCI_OP_LE_ADD_TO_RESOLVING_LIST)
+            haveKeys = true;
+        else if ((opcode == HCI_OP_LE_SET_SCAN_ENABLE || opcode == HCI_OP_LE_SET_EXT_SCAN_ENABLE) && len >= 4)
+            scanning = arg[0] != 0;
+        else if (opcode == HCI_OP_LE_CREATE_CONN || opcode == HCI_OP_LE_EXT_CREATE_CONN)
+            connecting = true;
+        else if (opcode == HCI_OP_LE_CREATE_CONN_CANCEL)
+            connecting = false;
+        else if (opcode == HCI_OP_LE_CLEAR_ADV_SETS)
+            advertising = 0;
+        else if (opcode == HCI_OP_LE_SET_EXT_ADV_ENABLE && len >= 5) {
+            if (arg[0] == 0 && arg[1] == 0)
+                advertising = 0;
+            for (uint32_t i = 0; i < arg[1] && 5 + i * 4 < len; ++i) {
+                uint8_t bit = 1 << (arg[2 + i * 4] & 7);
+                advertising = arg[0] ? advertising | bit : advertising & ~bit;
+            }
+        }
+    }
+};
+static MtkAddrResolution gAddrResolution = {};
 
 static bool isTrackedExtAdvOpcode(uint16_t opcode)
 {
@@ -908,6 +1003,10 @@ IOReturn CAirportMtkBtPatcher::newHostDeviceRequest(void *that, IOService *provi
         uint8_t replayCount = 0;
 
         if (gHciStateLock) IOLockLock(gHciStateLock);
+        const bool enableResolution = gAddrResolution.due(hdr->opcode);
+        if (enableResolution)
+            gAddrResolution.enabled = true;
+        gAddrResolution.track(hdr->opcode, (const uint8_t *)hdr, hdrLen);
         if (isTrackedExtAdvOpcode(hdr->opcode) && gExtAdvLogCount < 80) {
             logSeq = ++gExtAdvLogCount;
             doHexLog = ADDPR(debugEnabled);
@@ -999,6 +1098,24 @@ IOReturn CAirportMtkBtPatcher::newHostDeviceRequest(void *that, IOService *provi
                        logSeq, request.bmRequestType, request.bRequest,
                        hdr->opcode, hdr->len, hdrLen, dump);
                 IOFree((void *)dump, dumpLen * 3 + 1);
+            }
+        }
+
+        if (enableResolution) {
+            static const uint8_t resolutionOn[4] = {0x2D, 0x20, 0x01, 0x01};
+            StandardUSB::DeviceRequest resReq = request;
+            resReq.wLength = sizeof(resolutionOn);
+            unsigned int resLen = sizeof(resolutionOn);
+            auto *resDesc = IOBufferMemoryDescriptor::withBytes(resolutionOn, sizeof(resolutionOn), kIODirectionOut);
+            if (resDesc != nullptr) {
+                if (resDesc->prepare(kIODirectionOut) == kIOReturnSuccess) {
+                    unsigned int resTimeout = timeout > 0 ? min(timeout, 2000U) : 2000U;
+                    IOReturn ret = FunctionCast(newHostDeviceRequest, callbackMtkBtPatcher->oldHostDeviceRequest)(
+                        that, provider, resReq, nullptr, resDesc, resLen, nullptr, resTimeout);
+                    resDesc->complete(kIODirectionOut);
+                    btPatchLog("LE address resolution on, before 0x%04x ret=0x%x\n", hdr->opcode, ret);
+                }
+                resDesc->release();
             }
         }
 
